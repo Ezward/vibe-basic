@@ -314,3 +314,44 @@ fn integration_test_remote_debug_bas_file() {
         "program output leaked onto the debug TCP stream:\n{response}"
     );
 }
+
+/// Runs `examples/tab_demo.bas` with each combination of `--tab-size` and
+/// `--wrap-width` and compares stdout with the saved output in
+/// `tests/tab_demo_expected/`. stdout is a pipe here, so without
+/// `--wrap-width` the wrap width is the non-terminal default (65535).
+/// Run with `BLESS=1` to regenerate the expected files.
+#[test]
+fn integration_tab_demo_print_settings() {
+    let cases: &[(&[&str], &str)] = &[
+        (&[], "default.txt"),
+        (&["--tab-size", "8"], "tab_size_8.txt"),
+        (&["--wrap-width", "40"], "wrap_width_40.txt"),
+        (
+            &["--tab-size", "8", "--wrap-width", "40"],
+            "tab_size_8_wrap_width_40.txt",
+        ),
+    ];
+    let expected_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tab_demo_expected");
+    let bless = std::env::var_os("BLESS").is_some();
+
+    for (args, expected_file) in cases {
+        let output = Command::new(binary_path())
+            .args(*args)
+            .arg("examples/tab_demo.bas")
+            .output()
+            .expect("failed to launch the vibe-basic binary");
+        assert!(
+            output.status.success(),
+            "{args:?}: expected a clean exit\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual = String::from_utf8_lossy(&output.stdout);
+        let path = expected_dir.join(expected_file);
+        if bless {
+            std::fs::write(&path, actual.as_bytes()).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        assert_eq!(actual, expected, "{args:?}: output differs from {}", path.display());
+    }
+}
