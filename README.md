@@ -379,6 +379,19 @@ CI runs exactly this, so it must pass before merging:
 cargo clippy --all-targets -- -D warnings
 ```
 
+The CI lint job (`cargo fmt --check` and clippy) uses a pinned Rust version,
+set in `.github/workflows/build.yml`, so new lints in a Rust release cannot
+fail CI on unchanged code. To check with the same version locally:
+
+```sh
+rustup toolchain install 1.100.1 --component rustfmt,clippy
+cargo +1.100.1 fmt --check
+cargo +1.100.1 clippy --all-targets -- -D warnings
+```
+
+To move to a newer Rust, change the version in the workflow and fix any new
+lints in the same commit.
+
 ## Test Coverage
 
 Line coverage is measured with `cargo-llvm-cov`. The LLVM profiling toolchain

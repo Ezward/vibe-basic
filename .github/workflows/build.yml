@@ -101,11 +101,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned so a new clippy/rustfmt release cannot fail CI on unchanged
+      # code. Bump deliberately, fixing any new lints in the same change.
       - name: Install Rust toolchain
         run: |
-          rustup update stable
-          rustup default stable
-          rustup component add rustfmt clippy
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.1
 
       - name: Remove macOS-specific cargo config
         run: rm -f .cargo/config.toml
