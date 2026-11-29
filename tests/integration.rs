@@ -30,7 +30,7 @@ fn binary_path() -> std::path::PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join("vibe-basic")
+        .join(format!("vibe-basic{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// Run the integration `.bas` file through the real CLI in non-debug mode and

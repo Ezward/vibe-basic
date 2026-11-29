@@ -1,0 +1,2 @@
+# Saved program output is compared byte-for-byte; keep LF on every platform.
+tests/**/*.txt text eol=lf
