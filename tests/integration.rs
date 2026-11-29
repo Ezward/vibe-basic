@@ -21,16 +21,10 @@ const DEBUG_BASIC_FILE: &str = "examples/integration-debug.bas";
 const DEBUG_COMMANDS_FILE: &str = "examples/integration-debug.cmds";
 const REMOTE_DEBUG_BASIC_FILE: &str = "examples/integration-remote-debug.bas";
 
-/// Path to the CLI binary cargo built alongside the test binaries
-/// (current_exe() lives in `target/<profile>/deps/`; the binary is one level up).
+/// Path to the CLI binary under test. Cargo sets `CARGO_BIN_EXE_<name>` for
+/// integration tests, which works with any target-directory layout.
 fn binary_path() -> std::path::PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("vibe-basic{}", std::env::consts::EXE_SUFFIX))
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_vibe-basic"))
 }
 
 /// Run the integration `.bas` file through the real CLI in non-debug mode and
