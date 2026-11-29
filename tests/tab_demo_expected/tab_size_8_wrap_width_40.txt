@@ -1,14 +1,14 @@
 1. A TABLE LAID OUT WITH TAB(1), TAB(2), TAB(3), TAB(4)
-ITEM    QTY     PRICE   TOTAL
-PEN      3       2       6 
-BOOK     1       12      12 
-BAG      2       25      50 
+       ITEM    QTY     PRICE   TOTAL
+       PEN      3       2       6 
+       BOOK     1       12      12 
+       BAG      2       25      50 
 
 2. A RULER: TAB(10), TAB(20), TAB(30)
-|                               |
-                                |
-                                |
+|                                      |
+                                       |
+                                       |
 
 3. TAB(50) AND SPC(50) WRAP AT THE WRAP WIDTH
-                                X
+                                       X
 [          ]
