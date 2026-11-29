@@ -68,6 +68,32 @@ jobs:
             target/${{ matrix.target }}/release/vibe-basic.exe
           if-no-files-found: error
 
+  cargo-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest, windows-latest]
+
+    runs-on: ${{ matrix.runner }}
+    name: cargo test (${{ matrix.runner }})
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          rustup update stable
+          rustup default stable
+
+      - name: Remove macOS-specific cargo config
+        shell: bash
+        run: rm -f .cargo/config.toml
+
+      # Unit tests, CLI integration tests, and the BASIC Computer Games corpus
+      # tests (which fetch github.com/GReaperEx/bcg at a pinned commit).
+      - name: Run tests
+        run: cargo test
+
   test-artifacts:
     needs: build
     strategy:
