@@ -1013,8 +1013,8 @@ impl<R: BufRead, W: Write> Interpreter<R, W> {
             }
         }
         // Search subsequent lines
-        for i in (for_line_idx + 1)..program.lines.len() {
-            for (s_idx, stmt) in program.lines[i].statements.iter().enumerate() {
+        for (i, line) in program.lines.iter().enumerate().skip(for_line_idx + 1) {
+            for (s_idx, stmt) in line.statements.iter().enumerate() {
                 match stmt {
                     Statement::For { .. } => depth += 1,
                     Statement::Next { variables } => {
