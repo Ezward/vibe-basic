@@ -49,7 +49,7 @@ pub struct Interpreter<R: BufRead, W: Write> {
     /// When true, PRINT emits an ANSI clear-to-end-of-line escape before
     /// each newline so that repositioned text does not leave stale characters.
     screen_mode_active: bool,
-    /// Spaces per TAB unit: `TAB(n)` moves to position `(n-1)*tab_size + 1`.
+    /// Spaces per TAB unit: `TAB(n)` moves to position `n*tab_size` (1-based).
     tab_size: usize,
     /// Width at which TAB/SPC positions wrap (GW-BASIC uses the screen width).
     wrap_width: usize,
@@ -618,12 +618,13 @@ impl<R: BufRead, W: Write> Interpreter<R, W> {
                 // goes to position n on the next line. A semicolon is implied
                 // after it, so a trailing TAB does not end the line. Mirrors
                 // TABER in GW-BASIC's GIO86.ASM, generalized with a tab size
-                // (spaces per TAB unit, default 1) and a configurable wrap width.
+                // (default 1): TAB(n) goes to position n * tab size. Positions
+                // wrap at the configurable wrap width.
                 PrintItem::Expression(crate::expr::Expr::FunctionCall { name, args })
                     if name == "TAB" && args.len() == 1 =>
                 {
                     let n = self.print_function_arg(&args[0])?;
-                    let target = (n.saturating_sub(1) * self.tab_size) % self.wrap_width;
+                    let target = (n * self.tab_size).saturating_sub(1) % self.wrap_width;
                     if self.column > target {
                         self.write_eol()?;
                         self.column = 0;
@@ -4576,9 +4577,16 @@ mod tests {
 
     #[test]
     fn test_print_tab_size_scales_tab_positions() {
-        // With 8 spaces per tab, TAB(n) goes to position (n-1)*8 + 1.
+        // With 8 spaces per tab, TAB(n) goes to position n*8: TAB(1) is
+        // position 8, TAB(2) position 16 and TAB(4) position 32.
         let output = run_with_print_settings("10 PRINT TAB(1);\"A\";TAB(2);\"B\";TAB(4);\"C\"\n", 8, 80);
-        assert_eq!(output, format!("A{}B{}C\n", " ".repeat(7), " ".repeat(15)));
+        assert_eq!(output, format!("{}A{}B{}C\n", " ".repeat(7), " ".repeat(7), " ".repeat(15)));
+    }
+
+    #[test]
+    fn test_print_tab_zero_with_tab_size_is_leftmost() {
+        let output = run_with_print_settings("10 PRINT TAB(0);\"A\"\n", 8, 80);
+        assert_eq!(output, "A\n");
     }
 
     #[test]
@@ -4596,8 +4604,9 @@ mod tests {
 
     #[test]
     fn test_print_wrap_width_applies_after_tab_size() {
-        // TAB(12) with tab size 8 is offset 88, which wraps to 8 on a 80-wide line.
+        // TAB(12) with tab size 8 is position 96, which wraps to position 16
+        // on an 80-wide line (15 spaces).
         let output = run_with_print_settings("10 PRINT TAB(12);\"A\"\n", 8, 80);
-        assert_eq!(output, format!("{}A\n", " ".repeat(8)));
+        assert_eq!(output, format!("{}A\n", " ".repeat(15)));
     }
 }

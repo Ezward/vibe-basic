@@ -198,7 +198,8 @@ cargo run -- --seed 42 examples/rng_test.bas
 Two options control `TAB` and `SPC` in `PRINT`:
 
 - `--tab-size <n>` — spaces per `TAB` unit (default 1): `TAB(n)` moves to
-  position `(n-1) × tab-size + 1`. The default matches GW-BASIC.
+  column `n × tab-size` (1-based; `TAB(0)` is the leftmost column). The
+  default matches GW-BASIC.
 - `--wrap-width <n>` — width at which `TAB`/`SPC` positions wrap, like
   GW-BASIC wrapping at its 80-column screen. Defaults to the terminal width
   when output goes to a terminal, otherwise 65535 (no wrapping), so piped
