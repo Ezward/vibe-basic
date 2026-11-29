@@ -49,7 +49,14 @@ pub struct Interpreter<R: BufRead, W: Write> {
     /// When true, PRINT emits an ANSI clear-to-end-of-line escape before
     /// each newline so that repositioned text does not leave stale characters.
     screen_mode_active: bool,
+    /// Spaces per TAB unit: `TAB(n)` moves to position `(n-1)*tab_size + 1`.
+    tab_size: usize,
+    /// Width at which TAB/SPC positions wrap (GW-BASIC uses the screen width).
+    wrap_width: usize,
 }
+
+/// Default wrap width when output is not a terminal: effectively no wrapping.
+pub const DEFAULT_WRAP_WIDTH: usize = u16::MAX as usize;
 
 /// Tracks the return address for a GOSUB call.
 #[derive(Debug, Clone)]
@@ -76,7 +83,25 @@ impl<R: BufRead, W: Write> Interpreter<R, W> {
             background_color: 0,
             border_color: 0,
             screen_mode_active: false,
+            tab_size: 1,
+            wrap_width: DEFAULT_WRAP_WIDTH,
         }
+    }
+
+    /// Sets the number of spaces per TAB unit (minimum 1).
+    pub fn set_tab_size(&mut self, tab_size: usize) {
+        self.tab_size = tab_size.max(1);
+    }
+
+    /// Sets the width at which TAB/SPC positions wrap (minimum 1).
+    pub fn set_wrap_width(&mut self, wrap_width: usize) {
+        self.wrap_width = wrap_width.max(1);
+    }
+
+    /// Seeds the random number generator so `RND` returns a reproducible
+    /// sequence for this run.
+    pub fn set_seed(&mut self, seed: u64) {
+        self.evaluator.seed_rng(seed);
     }
 
     /// Executes a BASIC program from the first line to completion. Handles sequential
@@ -566,6 +591,15 @@ impl<R: BufRead, W: Write> Interpreter<R, W> {
         Ok(())
     }
 
+    /// Evaluates the argument of TAB/SPC in a PRINT list, rounding it to an
+    /// integer like GW-BASIC. Negative values become 0, and values are capped
+    /// at 65535 (GW-BASIC's parameter range) so a huge argument cannot print
+    /// an unbounded number of spaces.
+    fn print_function_arg(&mut self, arg: &crate::expr::Expr) -> Result<usize, String> {
+        let n = self.evaluator.eval_expr(arg)?.as_number()?.round();
+        Ok(n.clamp(0.0, u16::MAX as f64) as usize)
+    }
+
     /// Executes a PRINT statement. Commas advance to the next 14-character tab zone,
     /// semicolons suppress spacing, and a trailing separator suppresses the newline.
     pub(crate) fn execute_print(&mut self, items: &[PrintItem]) -> Result<(), String> {
@@ -578,11 +612,45 @@ impl<R: BufRead, W: Write> Interpreter<R, W> {
         let mut trailing_separator = false;
         for item in items {
             match item {
+                // GW-BASIC TAB(n): spaces over to print position n, where
+                // position 1 is the leftmost (TAB(0) and negative n also mean
+                // the leftmost). If the cursor is already beyond position n, it
+                // goes to position n on the next line. A semicolon is implied
+                // after it, so a trailing TAB does not end the line. Mirrors
+                // TABER in GW-BASIC's GIO86.ASM, generalized with a tab size
+                // (spaces per TAB unit, default 1) and a configurable wrap width.
+                PrintItem::Expression(crate::expr::Expr::FunctionCall { name, args })
+                    if name == "TAB" && args.len() == 1 =>
+                {
+                    let n = self.print_function_arg(&args[0])?;
+                    let target = (n.saturating_sub(1) * self.tab_size) % self.wrap_width;
+                    if self.column > target {
+                        self.write_eol()?;
+                        self.column = 0;
+                    }
+                    write!(self.output, "{}", " ".repeat(target - self.column)).map_err(|e| e.to_string())?;
+                    self.column = target;
+                    trailing_separator = true;
+                }
+                // GW-BASIC SPC(n): skips n MOD wrap-width spaces (negative n
+                // counts as 0), with an implied semicolon after it.
+                PrintItem::Expression(crate::expr::Expr::FunctionCall { name, args })
+                    if name == "SPC" && args.len() == 1 =>
+                {
+                    let n = self.print_function_arg(&args[0])? % self.wrap_width;
+                    write!(self.output, "{}", " ".repeat(n)).map_err(|e| e.to_string())?;
+                    self.column += n;
+                    trailing_separator = true;
+                }
                 PrintItem::Expression(expr) => {
                     let value = self.evaluator.eval_expr(expr)?;
                     let s = value.to_print_string();
                     write!(self.output, "{}", s).map_err(|e| e.to_string())?;
-                    self.column += s.len();
+                    // A newline inside the printed text (e.g. CHR$(10)) starts a new line.
+                    match s.rfind('\n') {
+                        Some(i) => self.column = s.len() - i - 1,
+                        None => self.column += s.len(),
+                    }
                     trailing_separator = false;
                 }
                 PrintItem::Semicolon => {
@@ -653,7 +721,13 @@ impl<R: BufRead, W: Write> Interpreter<R, W> {
             self.output.flush().map_err(|e| e.to_string())?;
 
             let mut line = String::new();
-            self.input.read_line(&mut line).map_err(|e| e.to_string())?;
+            let bytes_read = self.input.read_line(&mut line).map_err(|e| e.to_string())?;
+            // End of input (e.g. piped stdin exhausted): there is nothing to
+            // re-prompt for, so fail like GW-BASIC's "Input past end" instead of
+            // looping on "Redo from start" forever.
+            if bytes_read == 0 {
+                return Err("Input past end".to_string());
+            }
             let line = line.trim();
 
             // Split the user's response on commas into individual tokens.
@@ -4358,5 +4432,172 @@ mod tests {
         )
         .unwrap();
         assert_eq!(output, "DONE\n");
+    }
+
+    #[test]
+    fn test_input_at_end_of_input_errors() {
+        // Exhausted input must stop with "Input past end", not loop forever
+        // printing "Redo from start".
+        let err = run_program_with_input("10 INPUT A\n20 PRINT A\n", "").unwrap_err();
+        assert!(err.contains("Input past end"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_input_runs_out_mid_program_errors() {
+        // First INPUT is satisfied; the second hits end of input.
+        let err = run_program_with_input("10 INPUT A\n20 INPUT B, C\n", "1\n").unwrap_err();
+        assert!(err.contains("Input past end"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_input_redo_then_end_of_input_errors() {
+        // A bad line triggers "Redo from start"; the re-prompt then hits end of input.
+        let err = run_program_with_input("10 INPUT A, B\n", "1\n").unwrap_err();
+        assert!(err.contains("Input past end"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_set_seed_makes_rnd_reproducible() {
+        use crate::ast::Parser;
+        use crate::token::Lexer;
+        let source = "10 FOR I = 1 TO 5\n20 PRINT RND(1)\n30 NEXT I\n";
+        let tokens = Lexer::new(source).tokenize();
+        let program = Parser::new(&tokens, source.lines().map(String::from).collect())
+            .parse_program()
+            .unwrap();
+        let run_with_seed = |seed: u64| {
+            let mut output = Vec::new();
+            {
+                let mut interp = Interpreter::new(std::io::BufReader::new(std::io::Cursor::new("")), &mut output);
+                interp.set_seed(seed);
+                interp.run(&program).unwrap();
+            }
+            String::from_utf8(output).unwrap()
+        };
+        assert_eq!(run_with_seed(42), run_with_seed(42));
+        assert_ne!(run_with_seed(42), run_with_seed(43));
+    }
+
+    #[test]
+    fn test_print_tab_moves_to_absolute_position() {
+        // GW-BASIC: position 1 is the leftmost. " 5 " fills positions 1-3, so
+        // TAB(12) pads to position 12, where " 6 " starts; TAB(20) likewise.
+        let output = run_program("10 PRINT 5;TAB(12);6;TAB(20);7\n").unwrap();
+        assert_eq!(output, format!(" 5 {} 6 {} 7 \n", " ".repeat(8), " ".repeat(5)));
+    }
+
+    #[test]
+    fn test_print_tab_1_is_leftmost() {
+        let output = run_program("10 PRINT TAB(1);\"A\";TAB(5);\"B\"\n").unwrap();
+        assert_eq!(output, "A   B\n");
+    }
+
+    #[test]
+    fn test_print_tab_at_current_position_is_noop() {
+        // "ABCD" leaves the cursor at position 5, so TAB(5) adds nothing.
+        let output = run_program("10 PRINT \"ABCD\";TAB(5);\"X\"\n").unwrap();
+        assert_eq!(output, "ABCDX\n");
+    }
+
+    #[test]
+    fn test_print_tab_past_position_goes_to_next_line() {
+        let output = run_program("10 PRINT \"ABCDEFGH\";TAB(4);\"X\"\n").unwrap();
+        assert_eq!(output, "ABCDEFGH\n   X\n");
+    }
+
+    #[test]
+    fn test_print_tab_after_embedded_newline() {
+        // CHR$(10) inside printed text starts a new line, so TAB counts from there.
+        let output = run_program("10 PRINT \"ABC\";CHR$(10);\"AB\";TAB(5);\"X\"\n").unwrap();
+        assert_eq!(output, "ABC\nAB  X\n");
+    }
+
+    #[test]
+    fn test_print_trailing_tab_implies_semicolon() {
+        let output = run_program("10 PRINT TAB(4)\n20 PRINT \"X\"\n").unwrap();
+        assert_eq!(output, "   X\n");
+    }
+
+    #[test]
+    fn test_print_trailing_spc_implies_semicolon() {
+        let output = run_program("10 PRINT \"A\";SPC(3)\n20 PRINT \"B\"\n").unwrap();
+        assert_eq!(output, "A   B\n");
+    }
+
+    #[test]
+    fn test_print_tab_spc_arguments_round_to_integer() {
+        let output = run_program("10 PRINT TAB(3.6);\"A\";SPC(1.4);\"B\"\n").unwrap();
+        assert_eq!(output, "   A B\n");
+    }
+
+    #[test]
+    fn test_print_tab_zero_and_negative_mean_leftmost() {
+        let output = run_program("10 PRINT TAB(0);\"A\"\n20 PRINT TAB(-3);\"B\"\n").unwrap();
+        assert_eq!(output, "A\nB\n");
+    }
+
+    #[test]
+    fn test_print_tab_does_not_wrap_at_80_columns() {
+        // Unlike GW-BASIC, positions are not wrapped at the screen width.
+        let output = run_program("10 PRINT TAB(120);\"A\"\n").unwrap();
+        assert_eq!(output, format!("{}A\n", " ".repeat(119)));
+    }
+
+    #[test]
+    fn test_print_spc_does_not_wrap_and_ignores_negative() {
+        let output = run_program("10 PRINT \"A\";SPC(100);\"B\";SPC(-2);\"C\"\n").unwrap();
+        assert_eq!(output, format!("A{}BC\n", " ".repeat(100)));
+    }
+
+    #[test]
+    fn test_print_tab_huge_argument_is_capped() {
+        // Capped at 65535, i.e. position 65535 (65534 spaces) with the default width.
+        let output = run_program("10 PRINT TAB(1E9);\"A\"\n").unwrap();
+        assert_eq!(output.len(), 65534 + 2);
+    }
+
+    /// Runs `source` with the given tab size and wrap width.
+    fn run_with_print_settings(source: &str, tab_size: usize, wrap_width: usize) -> String {
+        use crate::ast::Parser;
+        use crate::token::Lexer;
+        let tokens = Lexer::new(source).tokenize();
+        let program = Parser::new(&tokens, source.lines().map(String::from).collect())
+            .parse_program()
+            .unwrap();
+        let mut output = Vec::new();
+        {
+            let mut interp = Interpreter::new(std::io::BufReader::new(std::io::Cursor::new("")), &mut output);
+            interp.set_tab_size(tab_size);
+            interp.set_wrap_width(wrap_width);
+            interp.run(&program).unwrap();
+        }
+        String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn test_print_tab_size_scales_tab_positions() {
+        // With 8 spaces per tab, TAB(n) goes to position (n-1)*8 + 1.
+        let output = run_with_print_settings("10 PRINT TAB(1);\"A\";TAB(2);\"B\";TAB(4);\"C\"\n", 8, 80);
+        assert_eq!(output, format!("A{}B{}C\n", " ".repeat(7), " ".repeat(15)));
+    }
+
+    #[test]
+    fn test_print_tab_size_does_not_affect_spc() {
+        let output = run_with_print_settings("10 PRINT \"A\";SPC(3);\"B\"\n", 8, 80);
+        assert_eq!(output, "A   B\n");
+    }
+
+    #[test]
+    fn test_print_wrap_width_wraps_tab_and_spc() {
+        // Like GW-BASIC on an 80-column screen: TAB(83) is position 3, SPC(85) is 5 spaces.
+        let output = run_with_print_settings("10 PRINT TAB(83);\"A\";SPC(85);\"B\"\n", 1, 80);
+        assert_eq!(output, "  A     B\n");
+    }
+
+    #[test]
+    fn test_print_wrap_width_applies_after_tab_size() {
+        // TAB(12) with tab size 8 is offset 88, which wraps to 8 on a 80-wide line.
+        let output = run_with_print_settings("10 PRINT TAB(12);\"A\"\n", 8, 80);
+        assert_eq!(output, format!("{}A\n", " ".repeat(8)));
     }
 }

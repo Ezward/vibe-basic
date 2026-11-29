@@ -94,6 +94,9 @@ Arrays are declared with `DIM` and support multiple dimensions with 0-based subs
 - **Semicolon** (`;`) — suppresses spacing; next output continues on the same line
 - **Comma** (`,`) — advances to the next 14-character tab zone
 - **No separator at end** — prints a newline after the last item
+- **`TAB(n)`** — spaces over to print position `n` (position 1 is leftmost; `TAB(0)` also means leftmost); if the cursor is already past `n`, it moves to position `n` on the next line. Positions wrap at the wrap width (see below)
+- **`SPC(n)`** — prints `n` spaces (`n MOD` the wrap width)
+- A trailing `TAB` or `SPC` acts like a trailing semicolon: the line is not ended
 
 ## Project Structure
 
@@ -183,6 +186,26 @@ Or use the compiled binary directly:
 
 ```sh
 ./target/release/vibe-basic myprogram.bas
+```
+
+Use `--seed <n>` to make `RND` return the same sequence on every run, which is
+useful for reproducing a game or writing tests:
+
+```sh
+cargo run -- --seed 42 examples/rng_test.bas
+```
+
+Two options control `TAB` and `SPC` in `PRINT`:
+
+- `--tab-size <n>` — spaces per `TAB` unit (default 1): `TAB(n)` moves to
+  position `(n-1) × tab-size + 1`. The default matches GW-BASIC.
+- `--wrap-width <n>` — width at which `TAB`/`SPC` positions wrap, like
+  GW-BASIC wrapping at its 80-column screen. Defaults to the terminal width
+  when output goes to a terminal, otherwise 65535 (no wrapping), so piped
+  output is the same on every machine.
+
+```sh
+cargo run -- --tab-size 8 --wrap-width 132 myprogram.bas
 ```
 
 ### Debug Mode
@@ -311,6 +334,26 @@ example files from disk and run them through the real compiled CLI:
   stderr, exercising the `main()` error-exit harness.
 - **`--version`** — asserts the `--version` flag prints the version string and
   exits cleanly.
+
+### BASIC Computer Games corpus
+
+[`tests/bcg_corpus.rs`](tests/bcg_corpus.rs) runs the 102 programs from
+[GReaperEx/bcg](https://github.com/GReaperEx/bcg) (David Ahl's *BASIC Computer
+Games*, 1978) through the real CLI. The corpus is not stored in this repository:
+the first run fetches a pinned commit with `git` into `target/tmp/`. To run
+offline, point `BCG_DIR` at an existing checkout.
+
+- **Parse** — every program loads, except the ones listed in
+  `KNOWN_PARSE_FAILURES` (currently `superstartrek`).
+- **Seeded smoke run** — every program runs with `--seed 1` and a fixed script
+  of answers. Finishing, running out of input (`Input past end`) and hitting the
+  5-second limit all pass; any other runtime error must be listed in
+  `EXPECTED_RUNTIME_ERRORS` (bugs in the 1978 programs themselves). Set
+  `BCG_REPORT=1` to print each program's outcome.
+- **Golden output** — `calendar`, `3dplot`, `amazing`, `bagels`, `hangman` and
+  `hammurabi` are played with a seed and scripted answers, and their output must
+  match [`tests/bcg_expected/`](tests/bcg_expected). After an intentional output
+  change, regenerate with `BLESS=1 cargo test --test bcg_corpus` and review the diff.
 
 Tests are organized by module:
 

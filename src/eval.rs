@@ -168,7 +168,7 @@ pub struct Evaluator {
     pub variables: HashMap<String, Value>,
     pub arrays: HashMap<String, Array>,
     pub user_functions: HashMap<String, UserFunction>,
-    rng: rand::rngs::ThreadRng,
+    rng: rand::rngs::StdRng,
 }
 
 impl Evaluator {
@@ -178,8 +178,14 @@ impl Evaluator {
             variables: HashMap::new(),
             arrays: HashMap::new(),
             user_functions: HashMap::new(),
-            rng: rand::thread_rng(),
+            rng: rand::SeedableRng::from_entropy(),
         }
+    }
+
+    /// Re-seeds the random number generator so that `RND` produces a
+    /// reproducible sequence (used by the `--seed` command-line option).
+    pub fn seed_rng(&mut self, seed: u64) {
+        self.rng = rand::SeedableRng::seed_from_u64(seed);
     }
 
     /// Evaluates subscript expressions and converts them to usize indices.

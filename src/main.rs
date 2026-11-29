@@ -32,15 +32,25 @@ enum ParsedArgs {
         filename: String,
         debug: bool,
         debug_port: Option<u16>,
+        /// Seed for the random number generator (`--seed`), for reproducible runs.
+        seed: Option<u64>,
+        /// Spaces per TAB unit (`--tab-size`, default 1).
+        tab_size: Option<usize>,
+        /// Width at which TAB/SPC positions wrap (`--wrap-width`); defaults to
+        /// the terminal width, or 65535 when stdout is not a terminal.
+        wrap_width: Option<usize>,
     },
 }
 
 /// Parses command-line arguments (excluding the program name) into a `ParsedArgs` value.
 /// Returns `Err` with a usage message if the arguments are invalid.
 fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
-    let usage = "Usage: vibe-basic [--version] [--debug [--debug-port <port>]] <filename.bas>";
+    let usage = "Usage: vibe-basic [--version] [--seed <n>] [--tab-size <n>] [--wrap-width <n>] [--debug [--debug-port <port>]] <filename.bas>";
     let mut debug_mode = false;
     let mut debug_port: Option<u16> = None;
+    let mut seed: Option<u64> = None;
+    let mut tab_size: Option<usize> = None;
+    let mut wrap_width: Option<usize> = None;
     let mut filename = None;
     let mut i = 0;
 
@@ -60,6 +70,28 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
                     .parse::<u16>()
                     .map_err(|_| format!("Invalid port number: {}\n{}", args[i], usage))?,
             );
+        } else if arg == "--seed" {
+            i += 1;
+            if i >= args.len() {
+                return Err(format!("--seed requires a number\n{}", usage));
+            }
+            seed = Some(
+                args[i]
+                    .parse::<u64>()
+                    .map_err(|_| format!("Invalid seed: {}\n{}", args[i], usage))?,
+            );
+        } else if arg == "--tab-size" || arg == "--wrap-width" {
+            i += 1;
+            let value = args
+                .get(i)
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|&v| (1..=u16::MAX as usize).contains(&v))
+                .ok_or_else(|| format!("{} requires a number from 1 to 65535\n{}", arg, usage))?;
+            if arg == "--tab-size" {
+                tab_size = Some(value);
+            } else {
+                wrap_width = Some(value);
+            }
         } else if filename.is_none() {
             filename = Some(arg.clone());
         } else {
@@ -77,14 +109,52 @@ fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
             filename: f,
             debug: debug_mode,
             debug_port,
+            seed,
+            tab_size,
+            wrap_width,
         }),
         None => Err(usage.to_string()),
     }
 }
 
+/// Interpreter settings taken from the command line.
+struct PrintSettings {
+    seed: Option<u64>,
+    tab_size: usize,
+    wrap_width: usize,
+}
+
+/// The wrap width to use when `--wrap-width` is not given: the terminal's
+/// width if stdout is a terminal, otherwise 65535 (effectively no wrapping,
+/// so piped output does not depend on the machine).
+fn default_wrap_width() -> usize {
+    terminal_size::terminal_size()
+        .map(|(terminal_size::Width(w), _)| w as usize)
+        .filter(|&w| w > 0)
+        .unwrap_or(interpreter::DEFAULT_WRAP_WIDTH)
+}
+
+/// Creates an interpreter on the given streams and applies the command-line
+/// settings (`--seed`, `--tab-size`, `--wrap-width`).
+fn new_interpreter<R: io::BufRead, W: io::Write>(
+    input: R,
+    output: W,
+    settings: &PrintSettings,
+) -> interpreter::Interpreter<R, W> {
+    let mut interp = interpreter::Interpreter::new(input, output);
+    if let Some(s) = settings.seed {
+        interp.set_seed(s);
+    }
+    interp.set_tab_size(settings.tab_size);
+    interp.set_wrap_width(settings.wrap_width);
+    interp
+}
+
 /// Runs the BASIC interpreter: reads the source file specified as a command-line
 /// argument, tokenizes and parses it, then executes the resulting program.
 /// With `--version`, prints the version and exits.
+/// With `--seed <n>`, `RND` returns the same sequence on every run.
+/// `--tab-size <n>` and `--wrap-width <n>` control PRINT's TAB and SPC.
 /// With `--debug`, launches an interactive debugger instead.
 /// With `--debug --debug-port <port>`, the debugger listens for a TCP connection
 /// on the given port so that debug commands and output are exchanged over the
@@ -103,7 +173,15 @@ fn run(args: &[String]) -> Result<(), String> {
             filename,
             debug,
             debug_port,
+            seed,
+            tab_size,
+            wrap_width,
         }) => {
+            let settings = PrintSettings {
+                seed,
+                tab_size: tab_size.unwrap_or(1),
+                wrap_width: wrap_width.unwrap_or_else(default_wrap_width),
+            };
             let source =
                 fs::read_to_string(&filename).map_err(|e| format!("Error reading file '{}': {}", filename, e))?;
 
@@ -130,17 +208,17 @@ fn run(args: &[String]) -> Result<(), String> {
                         .map_err(|e| format!("Failed to clone TCP stream: {}", e))?;
                     let remote_input = Box::new(BufReader::new(read_stream));
                     let remote_output = Box::new(stream);
-                    let interp = interpreter::Interpreter::new(stdin.lock(), stdout.lock());
+                    let interp = new_interpreter(stdin.lock(), stdout.lock(), &settings);
                     let mut dbg = debugger::Debugger::new_remote(interp, remote_input, remote_output);
                     dbg.run_repl(&program).map_err(|e| format!("Debugger error: {}", e))?;
                 } else {
                     // Local debug mode: debugger uses stdin/stdout alongside the program.
-                    let interp = interpreter::Interpreter::new(stdin.lock(), stdout.lock());
+                    let interp = new_interpreter(stdin.lock(), stdout.lock(), &settings);
                     let mut dbg = debugger::Debugger::new(interp);
                     dbg.run_repl(&program).map_err(|e| format!("Debugger error: {}", e))?;
                 }
             } else {
-                let mut interp = interpreter::Interpreter::new(stdin.lock(), stdout.lock());
+                let mut interp = new_interpreter(stdin.lock(), stdout.lock(), &settings);
                 interp.run(&program).map_err(|e| format!("Runtime error: {}", e))?;
             }
         }
@@ -196,6 +274,9 @@ mod tests {
                 filename: "hello.bas".to_string(),
                 debug: false,
                 debug_port: None,
+                seed: None,
+                tab_size: None,
+                wrap_width: None,
             })
         );
     }
@@ -210,6 +291,9 @@ mod tests {
                 filename: "hello.bas".to_string(),
                 debug: true,
                 debug_port: None,
+                seed: None,
+                tab_size: None,
+                wrap_width: None,
             })
         );
     }
@@ -224,6 +308,9 @@ mod tests {
                 filename: "hello.bas".to_string(),
                 debug: true,
                 debug_port: None,
+                seed: None,
+                tab_size: None,
+                wrap_width: None,
             })
         );
     }
@@ -275,6 +362,9 @@ mod tests {
                 filename: "hello.bas".to_string(),
                 debug: true,
                 debug_port: Some(9000),
+                seed: None,
+                tab_size: None,
+                wrap_width: None,
             })
         );
     }
@@ -294,6 +384,9 @@ mod tests {
                 filename: "hello.bas".to_string(),
                 debug: true,
                 debug_port: Some(4567),
+                seed: None,
+                tab_size: None,
+                wrap_width: None,
             })
         );
     }
@@ -378,5 +471,79 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let err = result.unwrap_err();
         assert!(err.starts_with("Runtime error:"), "unexpected error: {err}");
+    }
+
+    /// Tests that `--seed <n>` is parsed into the run arguments.
+    #[test]
+    fn test_parse_args_seed() {
+        let args: Vec<String> = ["--seed", "42", "file.bas"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            parse_args(&args),
+            Ok(ParsedArgs::Run {
+                filename: "file.bas".to_string(),
+                debug: false,
+                debug_port: None,
+                seed: Some(42),
+                tab_size: None,
+                wrap_width: None,
+            })
+        );
+    }
+
+    /// Tests that `--seed` without a value is rejected.
+    #[test]
+    fn test_parse_args_seed_missing_value() {
+        let args = vec!["--seed".to_string()];
+        let err = parse_args(&args).unwrap_err();
+        assert!(err.contains("--seed requires a number"), "got: {err}");
+    }
+
+    /// Tests that a non-numeric `--seed` value is rejected.
+    #[test]
+    fn test_parse_args_seed_invalid() {
+        let args: Vec<String> = ["--seed", "abc", "file.bas"].iter().map(|s| s.to_string()).collect();
+        let err = parse_args(&args).unwrap_err();
+        assert!(err.contains("Invalid seed: abc"), "got: {err}");
+    }
+
+    /// Tests that `--tab-size` and `--wrap-width` are parsed into the run arguments.
+    #[test]
+    fn test_parse_args_tab_size_and_wrap_width() {
+        let args: Vec<String> = ["--tab-size", "8", "--wrap-width", "132", "file.bas"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            parse_args(&args),
+            Ok(ParsedArgs::Run {
+                filename: "file.bas".to_string(),
+                debug: false,
+                debug_port: None,
+                seed: None,
+                tab_size: Some(8),
+                wrap_width: Some(132),
+            })
+        );
+    }
+
+    /// Tests that missing, zero, non-numeric and too-large values are rejected.
+    #[test]
+    fn test_parse_args_tab_size_and_wrap_width_invalid() {
+        for bad in [
+            vec!["--tab-size"],
+            vec!["--tab-size", "0", "f.bas"],
+            vec!["--wrap-width", "abc", "f.bas"],
+            vec!["--wrap-width", "65536", "f.bas"],
+        ] {
+            let args: Vec<String> = bad.iter().map(|s| s.to_string()).collect();
+            let err = parse_args(&args).unwrap_err();
+            assert!(err.contains("requires a number from 1 to 65535"), "{bad:?} gave: {err}");
+        }
+    }
+
+    /// Tests that the default wrap width is never zero.
+    #[test]
+    fn test_default_wrap_width_is_positive() {
+        assert!(default_wrap_width() > 0);
     }
 }
