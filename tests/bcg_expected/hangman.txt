@@ -1,0 +1,49 @@
+                               HANGMAN
+              CREATIVE COMPUTING  MORRISTOWN, NEW JERSEY
+
+
+
+HERE ARE THE LETTERS YOU USED:
+
+
+-------------------
+
+WHAT IS YOUR GUESS? 
+
+SORRY, THAT LETTER ISN'T IN THE WORD.
+FIRST, WE DRAW A HEAD
+XXXXXXX     
+X     X     
+X    ---    
+X   (. .)   
+X    ---    
+X           
+X           
+X           
+X           
+X           
+X           
+X           
+
+
+HERE ARE THE LETTERS YOU USED:
+Z
+
+-------------------
+
+WHAT IS YOUR GUESS? 
+---------------E---
+
+WHAT IS YOUR GUESS FOR THE WORD? WRONG.  TRY ANOTHER LETTER.
+
+HERE ARE THE LETTERS YOU USED:
+Z,E
+
+---------------E---
+
+WHAT IS YOUR GUESS? 
+-A-A----A------E---
+
+WHAT IS YOUR GUESS FOR THE WORD? RIGHT!!  IT TOOK YOU 3 GUESSES!
+WANT ANOTHER WORD? 
+IT'S BEEN FUN!  BYE FOR NOW.
