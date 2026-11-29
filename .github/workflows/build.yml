@@ -76,6 +76,8 @@ jobs:
 
     runs-on: ${{ matrix.runner }}
     name: cargo test (${{ matrix.runner }})
+    # A hung test should fail the job quickly, not run for the 6-hour default.
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
