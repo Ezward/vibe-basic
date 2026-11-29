@@ -311,9 +311,7 @@ impl<'a> Parser<'a> {
                     if let Token::Identifier(_) = self.peek() {
                         variables.push(self.expect_identifier()?);
                     } else {
-                        return Err(self.error_with_context(
-                            "Expected variable name after comma in NEXT".to_string(),
-                        ));
+                        return Err(self.error_with_context("Expected variable name after comma in NEXT".to_string()));
                     }
                 }
                 Ok(Statement::Next { variables })
@@ -1183,7 +1181,12 @@ mod tests {
     #[test]
     fn test_parse_next() {
         let stmt = parse_single_statement("40 NEXT I");
-        assert_eq!(stmt, Statement::Next { variables: vec!["I".to_string()] });
+        assert_eq!(
+            stmt,
+            Statement::Next {
+                variables: vec!["I".to_string()]
+            }
+        );
     }
 
     #[test]

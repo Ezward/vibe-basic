@@ -4580,7 +4580,10 @@ mod tests {
         // With 8 spaces per tab, TAB(n) goes to position n*8: TAB(1) is
         // position 8, TAB(2) position 16 and TAB(4) position 32.
         let output = run_with_print_settings("10 PRINT TAB(1);\"A\";TAB(2);\"B\";TAB(4);\"C\"\n", 8, 80);
-        assert_eq!(output, format!("{}A{}B{}C\n", " ".repeat(7), " ".repeat(7), " ".repeat(15)));
+        assert_eq!(
+            output,
+            format!("{}A{}B{}C\n", " ".repeat(7), " ".repeat(7), " ".repeat(15))
+        );
     }
 
     #[test]

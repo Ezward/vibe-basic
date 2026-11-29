@@ -142,7 +142,7 @@ impl Lexer {
                 let lookahead = self.pos + 1;
                 let next_after_e = self.input.get(lookahead);
                 let is_exponent = match next_after_e {
-                    Some('+') | Some('-') => self.input.get(lookahead + 1).map_or(false, |c| c.is_ascii_digit()),
+                    Some('+') | Some('-') => self.input.get(lookahead + 1).is_some_and(|c| c.is_ascii_digit()),
                     Some(c) => c.is_ascii_digit(),
                     None => false,
                 };
@@ -363,7 +363,7 @@ impl Lexer {
                 }
                 Some('.') => {
                     // Leading-dot numeral like .5 → 0.5; otherwise skip with warning
-                    if self.input.get(self.pos + 1).map_or(false, |c| c.is_ascii_digit()) {
+                    if self.input.get(self.pos + 1).is_some_and(|c| c.is_ascii_digit()) {
                         tokens.push(self.read_leading_dot_number());
                     } else {
                         self.advance();
@@ -527,10 +527,7 @@ mod tests {
     #[test]
     fn test_tokenize_remark_prefix_remarkable() {
         let tokens = Lexer::new("REMARKABLE PROGRAM BY DAVID AHL").tokenize();
-        assert_eq!(
-            tokens,
-            vec![Token::Rem("PROGRAM BY DAVID AHL".to_string()), Token::Eof]
-        );
+        assert_eq!(tokens, vec![Token::Rem("PROGRAM BY DAVID AHL".to_string()), Token::Eof]);
     }
 
     #[test]
