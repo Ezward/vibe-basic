@@ -214,8 +214,7 @@ fn integration_test_debug_bas_file() {
 #[test]
 fn integration_test_remote_debug_bas_file() {
     // Reserve an ephemeral port and immediately drop the listener so the
-    // spawned binary can bind it; a brief retry handles the rare race where
-    // the kernel has not fully released the address yet.
+    // spawned binary can bind it.
     let listener = TcpListener::bind("127.0.0.1:0").expect("failed to bind a test port");
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -231,29 +230,43 @@ fn integration_test_remote_debug_bas_file() {
         .spawn()
         .expect("failed to launch the vibe-basic binary");
 
-    // Connect to the listener the binary spawned, retrying briefly while the
-    // child starts up.
-    let mut stream = None;
-    for _ in 0..100 {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(s) => {
-                stream = Some(s);
-                break;
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+    // Wait until the child reports that it is listening before connecting.
+    // Connecting earlier races the child's bind: on Linux a connect to an
+    // unbound local port in the ephemeral range can occasionally connect the
+    // socket to itself, leaving the child blocked in accept() forever.
+    let mut stderr_reader = std::io::BufReader::new(child.stderr.take().unwrap());
+    let mut stderr_text = String::new();
+    loop {
+        let mut line = String::new();
+        let n = std::io::BufRead::read_line(&mut stderr_reader, &mut line).expect("failed to read child stderr");
+        stderr_text.push_str(&line);
+        if line.contains("Debugger listening") {
+            break;
+        }
+        if n == 0 {
+            child.kill().ok();
+            panic!("debugger exited before listening on port {port}\nstderr: {stderr_text}");
         }
     }
-    let mut stream = match stream {
-        Some(s) => s,
-        None => {
-            child.kill().ok();
-            let output = child.wait_with_output().expect("failed to wait on process");
-            panic!(
-                "could not connect to remote debugger on port {port}\nstderr: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    };
+    // Drain the rest of stderr in the background so the child never blocks on it.
+    let stderr_thread = std::thread::spawn(move || {
+        let mut rest = String::new();
+        let _ = std::io::Read::read_to_string(&mut stderr_reader, &mut rest);
+        rest
+    });
+    let mut stdout_pipe = child.stdout.take().unwrap();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = std::io::Read::read_to_string(&mut stdout_pipe, &mut out);
+        out
+    });
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("could not connect to remote debugger");
+    assert_ne!(
+        stream.local_addr().unwrap(),
+        stream.peer_addr().unwrap(),
+        "TCP stream connected to itself"
+    );
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .expect("failed to set read timeout");
@@ -268,26 +281,39 @@ fn integration_test_remote_debug_bas_file() {
     let _ = std::io::Read::read_to_string(&mut stream, &mut response);
     drop(stream);
 
-    let output = child
-        .wait_with_output()
-        .expect("failed to wait on remote debug process");
+    // Never wait forever: kill the child if it has not exited within 30s.
+    drop(child.stdin.take());
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("failed to poll remote debug process") {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            panic!(
+                "remote debug process did not exit within 30s\nTCP response: {response}\nstderr: {stderr_text}{}",
+                stderr_thread.join().unwrap_or_default()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    stderr_text.push_str(&stderr_thread.join().unwrap());
+    let stdout = stdout_thread.join().unwrap();
 
     assert!(
-        output.status.success(),
-        "expected a clean exit, got {:?}\nstderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
+        status.success(),
+        "expected a clean exit, got {status:?}\nstderr: {stderr_text}"
     );
 
     // The program's own PRINT goes to the child's stdout (not the TCP stream).
-    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("VALUE: 7"),
         "expected program output 'VALUE: 7' on stdout, got:\n{stdout}"
     );
 
     // The debugger status messages go to the child's stderr.
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = &stderr_text;
     assert!(
         stderr.contains("Debugger listening"),
         "expected a 'Debugger listening' message on stderr, got:\n{stderr}"
