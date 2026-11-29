@@ -372,19 +372,11 @@ Tests are organized by module:
 
 ## Linting
 
-Lint with `clippy`. The project baseline is plain `cargo clippy` (not
-`cargo clippy --all-targets -- -D warnings`, which also lints test code that
-predates the lint baseline); it must produce no new warnings:
+Lint with `clippy`, covering test code too and treating warnings as errors.
+CI runs exactly this, so it must pass before merging:
 
 ```sh
-cargo clippy
-```
-
-To check for new warnings only, compare against a known-clean baseline, or
-inspect the output:
-
-```sh
-cargo clippy 2>&1 | grep -E "^(warning|error)"
+cargo clippy --all-targets -- -D warnings
 ```
 
 ## Test Coverage
