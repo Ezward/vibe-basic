@@ -74,16 +74,10 @@ const SMOKE_ANSWERS: &[&str] = &[
 /// end of input and stops with "Input past end".
 const SMOKE_SCRIPT_LINES: usize = 300;
 
-/// Path to the CLI binary cargo built alongside the test binaries.
+/// Path to the CLI binary under test. Cargo sets `CARGO_BIN_EXE_<name>` for
+/// integration tests, which works with any target-directory layout.
 fn binary_path() -> PathBuf {
-    let exe = format!("vibe-basic{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(exe)
+    PathBuf::from(env!("CARGO_BIN_EXE_vibe-basic"))
 }
 
 /// Returns the corpus directory, fetching the pinned commit on first use.
