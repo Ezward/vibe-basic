@@ -115,14 +115,18 @@ every number.
 
 ### M4: Error messages
 
-- [ ] Use GW-BASIC's message text and error numbers, such as
-      `Subscript out of range in 20` and `Syntax error in 10`, behind the
-      existing file and line context. Decide on the default format; see
-      [Decisions](#decisions).
+- [ ] Add a command-line flag (name to be chosen, for example `--gw-errors`)
+      that switches error messages to GW-BASIC's text, such as
+      `Subscript out of range in 20` and `Syntax error in 10`. Without the
+      flag, the current messages stay unchanged. See [Decisions](#decisions).
 - [ ] Map every runtime error vibe-basic raises today to a GW-BASIC error
       number, so that `ERR` (from M3) returns the right value.
-- [ ] `Undefined line number in nnn` is reported when the jump runs, as in
-      GW-BASIC. Check what vibe-basic does today and add tests either way.
+- [ ] Missing jump targets. vibe-basic already reports them only when the jump
+      runs, as GW-BASIC does (see [Findings](#findings)). Keep that and the
+      current message, `Line 999 not found`, by default. With the GW-BASIC
+      error flag, print `Undefined line number in 20` instead. Add tests for
+      both modes, including a jump that is never taken
+      (`IF 0 THEN GOTO 999`), which must not raise an error.
 
 ### M5: Strings and console I/O
 
@@ -231,6 +235,11 @@ decided.
   tab-size of 1, which is GW-BASIC's behaviour. The wrap width defaults to the
   terminal width, or 65535 when stdout is not a terminal. vibe-basic does not
   wrap at 80 by default, so that it works on large screens.
+- **2026-11-29 — Error messages: vibe-basic's by default, GW-BASIC's behind a
+  flag.** vibe-basic keeps its current error messages and behaviour by default.
+  A command-line flag switches to GW-BASIC's error text, so programs and tests
+  that depend on it can still run. This replaces the open "error message
+  format" question.
 - **2026-11-29 — The test oracle is the manual, checked against the GW-BASIC
   source.** Expected outputs are written by hand and checked in, so CI doesn't
   need an emulator.
@@ -250,9 +259,9 @@ decided.
 - **RND generator (M2).** Copy GW-BASIC's exact generator so seeded programs
   produce the same numbers, or keep `StdRng`. Matching it would let bcg golden
   outputs be checked against real GW-BASIC.
-- **Error message format (M4).** GW-BASIC prints `Syntax error in 10`;
-  vibe-basic adds the file line and source text. Options: GW-BASIC text plus
-  vibe-basic context, or a flag to choose.
+- **Name of the GW-BASIC error flag (M4).** For example `--gw-errors`. This
+  depends on whether other GW-BASIC behaviours get their own flags or share one
+  `--gw` flag.
 - **INKEY$ without a terminal (M5).** Return `""` every time, or read the next
   byte from stdin.
 - **LPRINT destination (M5).** stdout, stderr, or a file named by a flag.
@@ -309,6 +318,10 @@ each one through vibe-basic.
 - `PRINT USING "##.##";3.14159` raises no error. `USING` is read as a variable
   and its value prints as ` 0`, followed by the format string and the number.
 - `ON n GOTO` works but is not listed in the README.
+- A missing jump target is already a run-time error, as in GW-BASIC.
+  `20 GOTO 999` prints `Runtime error: Line 999 not found  at line 2: 20 GOTO 999`
+  and exits with status 1. `IF 0 THEN GOTO 999` runs without error, because
+  the jump is never taken.
 - The bcg corpus (102 programs): 101 parse. `superstartrek` fails on crunched
   code (`TO9`). See the crunched-code open decision.
 - Variable names and keywords are already case-insensitive, as in GW-BASIC.
